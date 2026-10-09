@@ -1,0 +1,189 @@
+"use strict";
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const state = {conv: null, busy: false};
+
+async function api(method, url, body) {
+  const opts = {method, headers: {}};
+  if (body instanceof FormData) opts.body = body;
+  else if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `HTTP ${res.status}`);
+  return data;
+}
+
+// ---------- messages ----------
+function bubble(cls, html) {
+  $("#empty")?.remove();
+  const el = document.createElement("div");
+  el.className = `msg ${cls}`;
+  el.innerHTML = html;
+  $("#log").appendChild(el);
+  $("#log").scrollTop = $("#log").scrollHeight;
+  return el;
+}
+
+function answerHtml(r) {
+  const chips = [];
+  if (r.provider) chips.push(`<span class="chip ${r.provider === "cloud" ? "cloud" : ""}" title="${esc(r.fallback_reason || "")}">${esc(r.provider)} · ${esc(r.model)}</span>`);
+  if (r.fallback_reason) chips.push(`<span class="chip cloud" title="${esc(r.fallback_reason)}">fallback</span>`);
+  (r.sources || []).forEach(s => chips.push(`<span class="chip" title="via ${esc((s.via || []).join(" + "))}">[${s.n}] ${esc(s.title)} #${s.passage}</span>`));
+  if (r.context_tokens) chips.push(`<span class="chip" title="Context tokens before → after compression">ctx ${r.context_tokens.before}→${r.context_tokens.after}</span>`);
+  if (r.seconds != null) chips.push(`<span class="chip">${r.seconds}s</span>`);
+  const steps = (r.steps || []).length ? `<details class="steps"><summary>${r.steps.length} tool step${r.steps.length > 1 ? "s" : ""}</summary><ul>${
+    r.steps.map(s => `<li>${esc(s.tool)}(${esc(JSON.stringify(s.args))}) → ${esc(s.status)}: ${esc(s.result)}</li>`).join("")}</ul></details>` : "";
+  const cards = (r.actions || []).map(a => `
+    <div class="card" data-action="${esc(a.id)}">
+      <b>PERMISSION NEEDED</b> · ${esc(a.title)}
+      <ul>${(a.preview || []).map(p => `<li>${esc(p)}</li>`).join("")}</ul>
+      <div class="row"><button type="button" class="btn small primary" data-allow="${esc(a.id)}">Allow</button>
+      <button type="button" class="btn small" data-deny="${esc(a.id)}">Deny</button></div>
+    </div>`).join("");
+  const rate = r.message_id ? `<span class="rate" data-mid="${r.message_id}"><button type="button" data-rate="1" title="Good answer">👍</button>
+    <button type="button" data-rate="-1" title="Wrong answer">👎</button></span>` : "";
+  return `<div class="body">${esc(r.answer)}</div>${cards}${steps}<div class="meta">${chips.join("")}${rate}</div>`;
+}
+
+async function ask(question) {
+  if (state.busy) return;
+  state.busy = true; $("#send").disabled = true;
+  bubble("user", esc(question));
+  const wait = bubble("bot", `<span class="thinking">Thinking…</span>`);
+  try {
+    const r = await api("POST", "/api/chat", {message: question, conversation_id: state.conv});
+    state.conv = r.conversation_id;
+    wait.innerHTML = answerHtml(r);
+    loadConversations();
+  } catch (e) {
+    wait.innerHTML = `<span class="error">${esc(e.message)}</span>`;
+  } finally {
+    state.busy = false; $("#send").disabled = false; $("#q").focus();
+  }
+}
+
+$("#ask").addEventListener("submit", e => {
+  e.preventDefault();
+  const q = $("#q").value.trim();
+  if (!q) return;
+  $("#q").value = "";
+  ask(q);
+});
+$("#q").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#ask").requestSubmit(); }
+});
+
+// Allow / Deny, and 👍 / 👎 (a 👎 asks for the right answer, which becomes a lesson)
+$("#log").addEventListener("click", async e => {
+  const t = e.target.closest("button");
+  if (!t) return;
+  if (t.dataset.allow || t.dataset.deny) {
+    const id = t.dataset.allow || t.dataset.deny, card = t.closest(".card");
+    card.querySelectorAll("button").forEach(b => b.disabled = true);
+    try {
+      const r = await api("POST", `/api/actions/${encodeURIComponent(id)}/${t.dataset.allow ? "allow" : "deny"}`);
+      card.querySelector(".row").outerHTML = `<div>${t.dataset.allow ? "✓ Allowed" : "✕ Denied"}: ${esc(r.result)}</div>`;
+    } catch (err) { card.insertAdjacentHTML("beforeend", `<div class="error">${esc(err.message)}</div>`); }
+    return;
+  }
+  if (t.dataset.rate) {
+    const box = t.closest(".rate"), mid = Number(box.dataset.mid), rating = Number(t.dataset.rate);
+    box.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === t));
+    if (rating > 0) { api("POST", "/api/feedback", {message_id: mid, rating}).catch(() => {}); return; }
+    if (!box.parentElement.querySelector(".correct")) {
+      box.parentElement.insertAdjacentHTML("afterend", `<div class="correct"><input placeholder="What's the right answer? (optional, it becomes a lesson)">
+        <button type="button" class="btn small" data-correct="${mid}">Save</button></div>`);
+    }
+    return;
+  }
+  if (t.dataset.correct) {
+    const row = t.closest(".correct"), correction = row.querySelector("input").value.trim();
+    await api("POST", "/api/feedback", {message_id: Number(t.dataset.correct), rating: -1, correction: correction || null}).catch(() => {});
+    row.outerHTML = `<div class="meta">Thanks: ${correction ? "saved as a lesson for similar questions" : "noted"}.</div>`;
+  }
+});
+
+// ---------- conversations ----------
+async function loadConversations() {
+  const {conversations} = await api("GET", "/api/conversations").catch(() => ({conversations: []}));
+  $("#convs").innerHTML = conversations.map(c => `<li data-conv="${esc(c.id)}" class="${c.id === state.conv ? "on" : ""}">
+    <span title="${esc(c.title)}">${esc(c.title)}</span><button type="button" data-del-conv="${esc(c.id)}" title="Delete">×</button></li>`).join("");
+}
+$("#convs").addEventListener("click", async e => {
+  const del = e.target.closest("[data-del-conv]");
+  if (del) {
+    await api("DELETE", `/api/conversations/${del.dataset.delConv}`).catch(() => {});
+    if (del.dataset.delConv === state.conv) newChat();
+    return loadConversations();
+  }
+  const li = e.target.closest("[data-conv]");
+  if (!li) return;
+  state.conv = li.dataset.conv;
+  const {messages} = await api("GET", `/api/conversations/${state.conv}`);
+  $("#log").innerHTML = "";
+  for (const m of messages) {
+    if (m.role === "user") bubble("user", esc(m.content));
+    else bubble("bot", answerHtml({...m.meta, actions: [], answer: m.content, message_id: m.id}));
+  }
+  loadConversations();
+});
+function newChat() {
+  state.conv = null;
+  $("#log").innerHTML = `<div id="empty" class="empty"><h1>Ask about your documents</h1><p>A new conversation.</p></div>`;
+  loadConversations();
+}
+$("#new-chat").addEventListener("click", newChat);
+
+// ---------- documents ----------
+async function loadDocs() {
+  const {documents} = await api("GET", "/api/documents").catch(() => ({documents: []}));
+  $("#docs").innerHTML = documents.map(d => `<li><span title="${esc(d.title)}">${esc(d.title)} <small>· ${d.passages}</small></span>
+    <button type="button" data-del-doc="${esc(d.id)}" title="Remove">×</button></li>`).join("") || `<li><span>No documents yet</span></li>`;
+}
+$("#docs").addEventListener("click", async e => {
+  const del = e.target.closest("[data-del-doc]");
+  if (del) { await api("DELETE", `/api/documents/${del.dataset.delDoc}`).catch(() => {}); loadDocs(); }
+});
+$("#file").addEventListener("change", async () => {
+  const f = $("#file").files[0];
+  if (!f) return;
+  const form = new FormData(); form.append("file", f);
+  try { await api("POST", "/api/documents/upload", form); } catch (e) { alertInLog(e.message); }
+  $("#file").value = ""; loadDocs(); loadStatus();
+});
+$("#doc-add").addEventListener("click", async () => {
+  const title = $("#doc-title").value.trim(), text = $("#doc-text").value.trim();
+  if (!title || !text) return;
+  try { await api("POST", "/api/documents/text", {title, text}); $("#doc-title").value = ""; $("#doc-text").value = ""; }
+  catch (e) { alertInLog(e.message); }
+  loadDocs(); loadStatus();
+});
+$("#web-add").addEventListener("click", async () => {
+  const url = $("#web-url").value.trim(), max_pages = Number($("#web-pages").value) || 5;
+  if (!url) return;
+  const btn = $("#web-add"); btn.disabled = true;
+  $("#web-note").textContent = `Fetching up to ${max_pages} page${max_pages > 1 ? "s" : ""}… (this site only, robots.txt obeyed)`;
+  try {
+    const r = await api("POST", "/api/documents/web", {url, max_pages, depth: max_pages > 1 ? 1 : 0});
+    $("#web-note").textContent = `Added ${r.pages} page${r.pages > 1 ? "s" : ""}.`;
+    $("#web-url").value = "";
+  } catch (e) { $("#web-note").textContent = e.message; }
+  btn.disabled = false; loadDocs(); loadStatus();
+});
+function alertInLog(text) { bubble("bot", `<span class="error">${esc(text)}</span>`); }
+
+// ---------- status ----------
+async function loadStatus() {
+  try {
+    const s = await api("GET", "/api/status");
+    const local = s.providers.find(p => p.provider === "local"), cloud = s.providers.find(p => p.provider === "cloud");
+    const el = $("#status");
+    el.textContent = local?.up ? `local ✓ ${local.model}` : cloud?.up ? "cloud only" : "no model";
+    el.className = "status " + (local?.up || cloud?.up ? "ok" : "bad");
+    el.title = s.providers.map(p => `${p.provider}: ${p.model} ${p.up ? "up" : "down"}`).join("\n");
+  } catch { /* the page still works; status is informational */ }
+}
+
+loadConversations(); loadDocs(); loadStatus();
+setInterval(loadStatus, 60000);

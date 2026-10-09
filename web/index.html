@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI_Assistent</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <aside id="side">
+    <div class="brand">AI_Assistent <span id="status" class="status" title="Model status">…</span></div>
+    <button type="button" id="new-chat" class="btn">+ New chat</button>
+    <h2>Chats</h2>
+    <ul id="convs" class="list"></ul>
+    <h2>Documents</h2>
+    <label class="upload" for="file">Add a file <span>(.txt .md .pdf .html)</span></label>
+    <input type="file" id="file" hidden>
+    <details class="paste" id="web-box">
+      <summary>Add from the web</summary>
+      <input id="web-url" type="url" placeholder="https://example.com/docs">
+      <div class="web-row">
+        <label class="pages" for="web-pages">Pages</label>
+        <input id="web-pages" type="number" min="1" max="50" value="5" title="How many pages of that site to fetch">
+        <button type="button" id="web-add" class="btn small">Fetch</button>
+      </div>
+      <div id="web-note" class="note"></div>
+    </details>
+    <details class="paste">
+      <summary>Paste text</summary>
+      <input id="doc-title" placeholder="Title">
+      <textarea id="doc-text" rows="5" placeholder="Text to add"></textarea>
+      <button type="button" id="doc-add" class="btn small">Add</button>
+    </details>
+    <ul id="docs" class="list"></ul>
+  </aside>
+
+  <main>
+    <section id="log" aria-live="polite">
+      <div id="empty" class="empty">
+        <h1>Ask about your documents</h1>
+        <p>Answers come from a local model first, cite their sources, and any action that reaches outside asks for your permission.</p>
+      </div>
+    </section>
+    <form id="ask">
+      <textarea id="q" rows="1" placeholder="Ask anything…" autocomplete="off"></textarea>
+      <button type="submit" class="btn primary" id="send">Send</button>
+    </form>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

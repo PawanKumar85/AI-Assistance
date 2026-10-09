@@ -1,0 +1,23 @@
+{
+  "documents": ["samples/team-handbook.md", "samples/hls-streaming-primer.md"],
+  "cases": [
+    {"id": "oncall-length", "question": "How long is an on-call shift?", "expect": ["one week|1 week|7 days"],
+     "source": "team-handbook"},
+    {"id": "oncall-start", "question": "When does an on-call shift start?", "expect": ["monday", "10:00"],
+     "source": "team-handbook"},
+    {"id": "sev1", "question": "What should I do for a SEV1 incident?", "expect": ["page|on-call", "lead"],
+     "source": "team-handbook"},
+    {"id": "leave-days", "question": "How many days of paid leave do we get?", "expect": ["24"],
+     "source": "team-handbook"},
+    {"id": "404", "question": "What does an HTTP 404 on an HLS playlist usually mean?", "expect": ["encoder|missing|origin"],
+     "source": "hls-streaming-primer"},
+    {"id": "stall", "question": "How can I tell an HLS stream has stalled?", "expect": ["media sequence|sequence"],
+     "source": "hls-streaming-primer"},
+    {"id": "backup", "question": "Is a failed backup feed an outage if the main feed works?", "expect": ["standby|not an outage|no"],
+     "source": "hls-streaming-primer"},
+    {"id": "unknown", "question": "What is the office wifi password?", "expect": ["don't know|do not know|not (in|mentioned|covered)|no information"],
+     "forbid": ["password is"], "source": null},
+    {"id": "math", "question": "If each of 7 people takes 24 days of leave, how many days is that in total?",
+     "expect": ["168"], "source": null}
+  ]
+}

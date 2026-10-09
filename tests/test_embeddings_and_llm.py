@@ -1,0 +1,64 @@
+import httpx
+import pytest
+
+from assistant.embeddings import Embedder
+from assistant.llm import LLMError, LLMRouter, Provider, is_hard
+
+from .conftest import bag_of_words
+
+
+def test_each_text_is_embedded_once(tmp_path):
+    calls = []
+    enc = lambda texts: (calls.append(list(texts)), bag_of_words(texts))[1]
+    e = Embedder("m", tmp_path / "e.db", encode_fn=enc)
+    e(["a", "b", "a"])
+    assert calls == [["a", "b"]] and e.stats["batch_duplicates"] == 1  # a duplicate in the batch: embedded once
+    e(["a", "b"])
+    assert len(calls) == 1 and e.stats["memory_hits"] == 2  # seen before: from memory
+    fresh = Embedder("m", tmp_path / "e.db", encode_fn=enc)  # a restart
+    fresh(["a"])
+    assert len(calls) == 1 and fresh.stats["disk_hits"] == 1  # from the SQLite cache
+    other = Embedder("another-model", tmp_path / "e.db", encode_fn=enc)
+    other(["a"])
+    assert len(calls) == 2  # another model never reuses these vectors
+
+
+def _router(handler, **kw):
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    return LLMRouter(Provider("local", "http://local/v1", "qwen3:8b"),
+                     Provider("cloud", "https://cloud/v1", "big-model", "key"), client=client, **kw)
+
+
+def _reply(text):
+    return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": text}}]})
+
+
+def test_local_first_then_cloud_when_local_is_down():
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.host)
+        if request.url.host == "local":
+            raise httpx.ConnectError("refused")
+        return _reply("from cloud")
+    out = _router(handler).chat([{"role": "user", "content": "hi"}])
+    assert seen == ["local", "cloud"] and out["provider"] == "cloud" and "ConnectError" in out["fallback_reason"]
+
+
+def test_local_answers_when_up_and_hard_questions_go_to_cloud_first():
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.host)
+        return _reply("ok")
+    r = _router(handler)
+    assert r.chat([{"role": "user", "content": "hi"}])["provider"] == "local"
+    assert r.chat([{"role": "user", "content": "x"}], hard=True)["provider"] == "cloud"
+    assert is_hard("compare the two encoders step by step") and not is_hard("what is HLS?")
+
+
+def test_no_model_answers():
+    def handler(request):
+        return httpx.Response(500, text="boom")
+    with pytest.raises(LLMError):
+        _router(handler).chat([{"role": "user", "content": "hi"}])
