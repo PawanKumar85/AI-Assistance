@@ -51,7 +51,8 @@ class Assistant:
         parts.append("Context from the documents:\n" + (context or "(no relevant passages found)"))
         return "\n\n".join(parts)
 
-    def ask(self, question: str, conversation_id: Optional[str] = None) -> dict:
+    def ask(self, question: str, conversation_id: Optional[str] = None,
+            model: Optional[str] = None, provider: Optional[str] = None) -> dict:
         question = question.strip()
         if not question:
             raise ValueError("empty question")
@@ -66,7 +67,12 @@ class Assistant:
         actions: List[dict] = []
         answer, last = "", {}
         for _ in range(self.max_steps):
-            last = self.llm.chat(messages, self.tools.specs(), hard=hard)
+            extra = {}
+            if model:
+                extra["model"] = model
+            if provider:
+                extra["provider"] = provider
+            last = self.llm.chat(messages, self.tools.specs(), hard=hard, **extra)
             msg = last["message"]
             calls = msg.get("tool_calls") or []
             if not calls:

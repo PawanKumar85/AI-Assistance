@@ -26,6 +26,8 @@ MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     conversation_id: Optional[str] = None
+    model: Optional[str] = Field(None, max_length=200)
+    provider: Optional[str] = Field(None, max_length=60)
 
 
 class TextDoc(BaseModel):
@@ -76,10 +78,17 @@ def create_app(assistant: Optional[Assistant] = None) -> FastAPI:
     def status():
         return {"providers": bot.llm.status(), "documents": len(bot.docs.list()), "feedback": bot.memory.feedback_stats()}
 
+    @app.get("/api/models")
+    def models():
+        if hasattr(bot.llm, "available_models"):
+            return {"models": bot.llm.available_models()}
+        return {"models": [{"provider": p["provider"], "model": p["model"], "up": p["up"], "default": i == 0}
+                           for i, p in enumerate(bot.llm.status())]}
+
     @app.post("/api/chat")
     def chat(body: ChatRequest):
         try:
-            return bot.ask(body.message, body.conversation_id)
+            return bot.ask(body.message, body.conversation_id, model=body.model, provider=body.provider)
         except llm_mod.LLMError as e:
             raise HTTPException(503, str(e))
 
@@ -115,6 +124,13 @@ def create_app(assistant: Optional[Assistant] = None) -> FastAPI:
     @app.get("/api/documents")
     def documents():
         return {"documents": bot.docs.list()}
+
+    @app.get("/api/documents/{doc_id}")
+    def document(doc_id: str):
+        doc = bot.docs.get(doc_id)
+        if not doc:
+            raise HTTPException(404, "No such document")
+        return doc
 
     @app.post("/api/documents/text")
     def add_text(body: TextDoc):

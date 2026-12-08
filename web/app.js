@@ -29,9 +29,10 @@ function answerHtml(r) {
   const chips = [];
   if (r.provider) chips.push(`<span class="chip ${r.provider === "cloud" ? "cloud" : ""}" title="${esc(r.fallback_reason || "")}">${esc(r.provider)} · ${esc(r.model)}</span>`);
   if (r.fallback_reason) chips.push(`<span class="chip cloud" title="${esc(r.fallback_reason)}">fallback</span>`);
-  (r.sources || []).forEach(s => chips.push(`<span class="chip" title="via ${esc((s.via || []).join(" + "))}">[${s.n}] ${esc(s.title)} #${s.passage}</span>`));
+  (r.sources || []).forEach(s => chips.push(`<button type="button" class="chip" data-doc-id="${esc(s.doc_id)}" data-passage="${s.passage}" title="Inspect source · via ${esc((s.via || []).join(" + "))}">[${s.n}] ${esc(s.title)} #${s.passage}</button>`));
   if (r.context_tokens) chips.push(`<span class="chip" title="Context tokens before → after compression">ctx ${r.context_tokens.before}→${r.context_tokens.after}</span>`);
   if (r.seconds != null) chips.push(`<span class="chip">${r.seconds}s</span>`);
+  chips.push(`<button type="button" class="chip" data-open-msg title="Open in content window">↗ Open</button>`);
   const steps = (r.steps || []).length ? `<details class="steps"><summary>${r.steps.length} tool step${r.steps.length > 1 ? "s" : ""}</summary><ul>${
     r.steps.map(s => `<li>${esc(s.tool)}(${esc(JSON.stringify(s.args))}) → ${esc(s.status)}: ${esc(s.result)}</li>`).join("")}</ul></details>` : "";
   const cards = (r.actions || []).map(a => `
@@ -52,7 +53,11 @@ async function ask(question) {
   bubble("user", esc(question));
   const wait = bubble("bot", `<span class="thinking">Thinking…</span>`);
   try {
-    const r = await api("POST", "/api/chat", {message: question, conversation_id: state.conv});
+    const sel = $("#model-select")?.value || "";
+    const idx = sel.indexOf("::");
+    const payload = {message: question, conversation_id: state.conv};
+    if (idx > 0) { payload.provider = sel.slice(0, idx); payload.model = sel.slice(idx + 2); }
+    const r = await api("POST", "/api/chat", payload);
     state.conv = r.conversation_id;
     wait.innerHTML = answerHtml(r);
     loadConversations();
@@ -68,11 +73,68 @@ $("#ask").addEventListener("submit", e => {
   const q = $("#q").value.trim();
   if (!q) return;
   $("#q").value = "";
+  $("#q").style.height = "";
   ask(q);
+});
+$("#q").addEventListener("input", () => {
+  const q = $("#q");
+  q.style.height = "auto";
+  q.style.height = `${Math.min(q.scrollHeight, 160)}px`;
 });
 $("#q").addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#ask").requestSubmit(); }
 });
+
+// ---------- mobile drawer ----------
+function setDrawer(open) {
+  $("#side").classList.toggle("open", open);
+  $("#scrim").hidden = !open;
+  $("#menu-btn")?.setAttribute("aria-expanded", String(open));
+}
+$("#menu-btn")?.addEventListener("click", () => setDrawer(true));
+$("#close-side")?.addEventListener("click", () => setDrawer(false));
+$("#scrim")?.addEventListener("click", () => setDrawer(false));
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { setDrawer(false); closeCanvas(); }
+});
+
+// ---------- content window (ChatGPT Canvas style) ----------
+function openCanvas(title, meta, htmlOrText, isHtml = false) {
+  $("#canvas-title").textContent = title || "Content";
+  $("#canvas-meta").textContent = meta || "";
+  if (isHtml) $("#canvas-body").innerHTML = htmlOrText;
+  else $("#canvas-body").textContent = htmlOrText || "";
+  $("#canvas").hidden = false;
+  document.body.classList.add("has-canvas");
+}
+function closeCanvas() {
+  $("#canvas").hidden = true;
+  document.body.classList.remove("has-canvas");
+}
+$("#canvas-close")?.addEventListener("click", closeCanvas);
+$("#canvas-copy")?.addEventListener("click", async () => {
+  const btn = $("#canvas-copy");
+  await navigator.clipboard.writeText($("#canvas-body").innerText).catch(() => {});
+  btn.textContent = "Copied ✓";
+  setTimeout(() => { btn.textContent = "Copy"; }, 1400);
+});
+async function openDocumentInCanvas(docId, highlightPassage = null) {
+  openCanvas("Loading…", "", "Fetching document…");
+  try {
+    const doc = await api("GET", `/api/documents/${encodeURIComponent(docId)}`);
+    const html = (doc.passages || []).map(p => {
+      const n = p.idx + 1;
+      const active = highlightPassage === n ? " active" : "";
+      return `<div class="passage-block${active}" data-p="${n}"><div class="passage-idx">Passage #${n}</div><div>${esc(p.text)}</div></div>`;
+    }).join("");
+    openCanvas(doc.title, `${doc.passages.length} passages · ${doc.chars.toLocaleString()} chars`, html, true);
+    if (highlightPassage) {
+      $("#canvas-body").querySelector(`[data-p="${highlightPassage}"]`)?.scrollIntoView({block: "center", behavior: "smooth"});
+    }
+  } catch (err) {
+    openCanvas("Error", "", err.message);
+  }
+}
 
 // Allow / Deny, and 👍 / 👎 (a 👎 asks for the right answer, which becomes a lesson)
 $("#log").addEventListener("click", async e => {
@@ -101,6 +163,17 @@ $("#log").addEventListener("click", async e => {
     const row = t.closest(".correct"), correction = row.querySelector("input").value.trim();
     await api("POST", "/api/feedback", {message_id: Number(t.dataset.correct), rating: -1, correction: correction || null}).catch(() => {});
     row.outerHTML = `<div class="meta">Thanks: ${correction ? "saved as a lesson for similar questions" : "noted"}.</div>`;
+    return;
+  }
+  if (t.dataset.docId) {
+    openDocumentInCanvas(t.dataset.docId, Number(t.dataset.passage) || null);
+    return;
+  }
+  if ("openMsg" in t.dataset) {
+    const msg = t.closest(".msg.bot");
+    const body = msg?.querySelector(".body")?.textContent || "";
+    const modelChip = msg?.querySelector(".meta .chip")?.textContent || "Assistant response";
+    openCanvas("Assistant Response", modelChip, body);
   }
 });
 
@@ -129,18 +202,20 @@ $("#convs").addEventListener("click", async e => {
     else bubble("bot", answerHtml({...m.meta, actions: [], answer: m.content, message_id: m.id}));
   }
   loadConversations();
+  setDrawer(false);
 });
 function newChat() {
   state.conv = null;
-  $("#log").innerHTML = `<div id="empty" class="empty"><h1>Ask about your documents</h1><p>A new conversation.</p></div>`;
+  $("#log").innerHTML = `<div id="empty" class="empty"><div class="wax-seal" aria-hidden="true">✦</div><h1>Ask about your documents</h1><p>A new conversation.</p></div>`;
   loadConversations();
+  setDrawer(false);
 }
 $("#new-chat").addEventListener("click", newChat);
 
 // ---------- documents ----------
 async function loadDocs() {
   const {documents} = await api("GET", "/api/documents").catch(() => ({documents: []}));
-  $("#docs").innerHTML = documents.map(d => `<li><span title="${esc(d.title)}">${esc(d.title)} <small>· ${d.passages}</small></span>
+  $("#docs").innerHTML = documents.map(d => `<li data-doc="${esc(d.id)}"><span title="${esc(d.title)}">${esc(d.title)} <small>· ${d.passages}</small></span>
     <button type="button" data-del-doc="${esc(d.id)}" title="Remove">×</button></li>`).join("") || `<li><span>No documents yet</span></li>`;
 }
 $("#docs").addEventListener("click", async e => {
@@ -148,6 +223,12 @@ $("#docs").addEventListener("click", async e => {
   if (del) {
     try { await api("DELETE", `/api/documents/${encodeURIComponent(del.dataset.delDoc)}`); loadDocs(); }
     catch (err) { alertInLog(err.message); }
+    return;
+  }
+  const li = e.target.closest("[data-doc]");
+  if (li) {
+    setDrawer(false);
+    openDocumentInCanvas(li.dataset.doc);
   }
 });
 $("#file").addEventListener("change", async () => {
@@ -183,12 +264,36 @@ async function loadStatus() {
   try {
     const s = await api("GET", "/api/status");
     const primary = s.providers[0], fallback = s.providers[1];
-    const el = $("#status");
-    el.textContent = primary?.up ? `${primary.provider} ✓ ${primary.model}` : fallback?.up ? `${fallback.provider} only` : "no model";
-    el.className = "status " + (primary?.up || fallback?.up ? "ok" : "bad");
-    el.title = s.providers.map(p => `${p.provider}: ${p.model} ${p.up ? "up" : "down"}`).join("\n");
+    const text = primary?.up ? `${primary.provider} ✓ ${primary.model}` : fallback?.up ? `${fallback.provider} only` : "no model";
+    const cls = "status " + (primary?.up || fallback?.up ? "ok" : "bad");
+    const tip = s.providers.map(p => `${p.provider}: ${p.model} ${p.up ? "up" : "down"}`).join("\n");
+    for (const el of [$("#status"), $("#status-mobile")]) {
+      if (!el) continue;
+      el.textContent = text;
+      el.className = cls;
+      el.title = tip;
+    }
   } catch { /* the page still works; status is informational */ }
 }
 
-loadConversations(); loadDocs(); loadStatus();
+async function loadModels() {
+  const sel = $("#model-select");
+  if (!sel) return;
+  try {
+    const {models} = await api("GET", "/api/models");
+    if (!models.length) { sel.hidden = true; return; }
+    sel.hidden = false;
+    sel.innerHTML = models.map(m => {
+      const val = `${m.provider}::${m.model}`;
+      return `<option value="${esc(val)}">${esc(m.model)} · ${esc(m.provider)}${m.up ? "" : " (down)"}</option>`;
+    }).join("");
+    const saved = localStorage.getItem("ai_model");
+    const def = models.find(m => m.default) || models[0];
+    const target = saved && models.some(m => `${m.provider}::${m.model}` === saved) ? saved : `${def.provider}::${def.model}`;
+    sel.value = target;
+  } catch { /* keep existing options */ }
+}
+$("#model-select")?.addEventListener("change", e => localStorage.setItem("ai_model", e.target.value));
+
+loadConversations(); loadDocs(); loadStatus(); loadModels();
 setInterval(loadStatus, 60000);

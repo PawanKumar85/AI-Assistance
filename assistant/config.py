@@ -8,8 +8,8 @@ from typing import Dict, Optional, Tuple
 from dotenv import load_dotenv
 
 PROVIDER_DEFAULTS: Dict[str, Tuple[str, str]] = {
-    "huggingface": ("https://router.huggingface.co/v1", "Qwen/Qwen2.5-7B-Instruct"),
-    "hf": ("https://router.huggingface.co/v1", "Qwen/Qwen2.5-7B-Instruct"),
+    "huggingface": ("https://router.huggingface.co/v1", "meta-llama/Llama-3.1-8B-Instruct"),
+    "hf": ("https://router.huggingface.co/v1", "meta-llama/Llama-3.1-8B-Instruct"),
     "ollama": ("http://localhost:11434/v1", "qwen3:8b"),
 }
 

@@ -34,8 +34,10 @@ class Provider:
     model: str
     api_key: Optional[str] = None
 
-    def chat(self, client: httpx.Client, messages: List[dict], tools: Optional[List[dict]], timeout: float) -> dict:
-        body: Dict[str, Any] = {"model": self.model, "messages": messages, "temperature": 0.2}
+    def chat(self, client: httpx.Client, messages: List[dict], tools: Optional[List[dict]], timeout: float,
+             model: Optional[str] = None) -> dict:
+        chosen_model = model or self.model
+        body: Dict[str, Any] = {"model": chosen_model, "messages": messages, "temperature": 0.2}
         if tools:
             body["tools"], body["tool_choice"] = tools, "auto"
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
@@ -47,7 +49,7 @@ class Provider:
             message = data["choices"][0]["message"]
         except (KeyError, IndexError, TypeError):
             raise LLMError(f"{self.name}: reply without a message")
-        return {"message": message, "usage": data.get("usage") or {}}
+        return {"message": message, "usage": data.get("usage") or {}, "model": chosen_model}
 
 
 class LLMRouter:
@@ -83,32 +85,62 @@ class LLMRouter:
                 if self.fallback and self._primary_failures >= self.failure_threshold:
                     self._circuit_open_until = time.monotonic() + self.cooldown_s
 
-    def order(self, hard: bool) -> List[Provider]:
+    def order(self, hard: bool, preferred_provider: Optional[str] = None) -> List[Provider]:
         if not self.fallback:
             return [self.primary]
+        if preferred_provider == self.fallback.name:
+            return [self.fallback, self.primary]
+        if preferred_provider == self.primary.name:
+            return [self.primary, self.fallback]
         if (hard and self.hard_to_fallback) or self._circuit_open():
             return [self.fallback, self.primary]
         return [self.primary, self.fallback]
 
-    def chat(self, messages: List[dict], tools: Optional[List[dict]] = None, hard: bool = False) -> dict:
+    def chat(self, messages: List[dict], tools: Optional[List[dict]] = None, hard: bool = False,
+             model: Optional[str] = None, provider: Optional[str] = None) -> dict:
         """{"message", "usage", "provider", "model", "fallback_reason"}: the first provider that answers."""
         reasons = []
         circuit_open = self._circuit_open()
-        if circuit_open:
+        if circuit_open and provider != self.primary.name:
             reasons.append(f"{self.primary.name}: circuit open")
-        for provider in self.order(hard):
+        for p in self.order(hard, preferred_provider=provider):
             try:
-                out = provider.chat(self.client, messages, tools, self.timeout_s)
+                override = model if (model and (not provider or p.name == provider)) else None
+                out = p.chat(self.client, messages, tools, self.timeout_s, model=override)
             except (httpx.HTTPError, LLMError, ValueError) as e:
-                if provider is self.primary:
+                if p is self.primary:
                     self._record_primary(False)
-                reasons.append(f"{provider.name}: {type(e).__name__}: {str(e)[:160]}")
+                reasons.append(f"{p.name}: {type(e).__name__}: {str(e)[:160]}")
                 continue
-            if provider is self.primary:
+            if p is self.primary:
                 self._record_primary(True)
-            return {**out, "provider": provider.name, "model": provider.model,
+            return {**out, "provider": p.name, "model": out.get("model") or p.model,
                     "fallback_reason": "; ".join(reasons) or None}
         raise LLMError("No model could answer: " + "; ".join(reasons))
+
+    def available_models(self) -> List[dict]:
+        """List models from each configured provider (with the configured default always included)."""
+        out: List[dict] = []
+        seen = set()
+        for idx, p in enumerate([self.primary] + ([self.fallback] if self.fallback else [])):
+            discovered: List[str] = []
+            up = False
+            try:
+                headers = {"Authorization": f"Bearer {p.api_key}"} if p.api_key else {}
+                r = self.client.get(f"{p.base_url.rstrip('/')}/models", headers=headers, timeout=5)
+                up = r.status_code < 400
+                if up:
+                    data = r.json().get("data") or []
+                    discovered = [m["id"] for m in data if isinstance(m, dict) and m.get("id")]
+            except (httpx.HTTPError, ValueError):
+                up = False
+            for m_id in [p.model, *discovered]:
+                key = (p.name, m_id)
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append({"provider": p.name, "model": m_id, "up": up, "default": idx == 0 and m_id == p.model})
+        return out
 
     def status(self) -> List[dict]:
         """Whether each provider answers its model list right now (for the page's status badge)."""

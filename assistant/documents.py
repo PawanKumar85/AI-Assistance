@@ -168,6 +168,14 @@ class DocumentStore:
                               "FROM documents d ORDER BY added DESC").fetchall()
         return [dict(r) for r in rows]
 
+    def get(self, doc_id: str) -> Optional[dict]:
+        with self._connect() as db:
+            doc = db.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
+            if not doc:
+                return None
+            passages = db.execute("SELECT idx, text FROM passages WHERE doc_id = ? ORDER BY idx", (doc_id,)).fetchall()
+        return {**dict(doc), "passages": [{"idx": p["idx"], "text": p["text"]} for p in passages]}
+
     def delete(self, doc_id: str) -> bool:
         with self.lock, self._connect() as db:
             db.execute("DELETE FROM passages WHERE doc_id = ?", (doc_id,))

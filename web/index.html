@@ -2,19 +2,29 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>AI_Assistent</title>
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/styles.css?v=4">
 </head>
 <body>
-  <aside id="side">
-    <div class="brand">AI_Assistent <span id="status" class="status" title="Model status">…</span></div>
-    <button type="button" id="new-chat" class="btn">+ New chat</button>
+  <div class="ambient" aria-hidden="true"></div>
+  <div id="scrim" class="scrim" hidden></div>
+
+  <aside id="side" aria-label="Workspace">
+    <div class="brand">
+      <span class="brand-title"><span class="wax-dot" aria-hidden="true"></span>AI_Assistent</span>
+      <span id="status" class="status" title="Model status">…</span>
+      <button type="button" id="close-side" class="icon-btn mobile-only" aria-label="Close sidebar">✕</button>
+    </div>
+    <button type="button" id="new-chat" class="btn primary-soft">+ New chat</button>
+
     <h2>Chats</h2>
     <ul id="convs" class="list"></ul>
-    <h2>Documents</h2>
+
+    <h2>Knowledge Base</h2>
     <label class="upload" for="file">Add a file <span>(.txt .md .pdf .html)</span></label>
     <input type="file" id="file" hidden>
+
     <details class="paste" id="web-box">
       <summary>Add from the web</summary>
       <input id="web-url" type="url" placeholder="https://example.com/docs">
@@ -25,28 +35,57 @@
       </div>
       <div id="web-note" class="note"></div>
     </details>
+
     <details class="paste">
       <summary>Paste text</summary>
       <input id="doc-title" placeholder="Title">
       <textarea id="doc-text" rows="5" placeholder="Text to add"></textarea>
       <button type="button" id="doc-add" class="btn small">Add</button>
     </details>
+
     <ul id="docs" class="list"></ul>
   </aside>
 
   <main>
+    <header class="topbar mobile-only">
+      <button type="button" id="menu-btn" class="icon-btn" aria-label="Open sidebar" aria-expanded="false">☰</button>
+      <span class="brand-title"><span class="wax-dot" aria-hidden="true"></span>AI_Assistent</span>
+      <span id="status-mobile" class="status" title="Model status">…</span>
+    </header>
+
     <section id="log" aria-live="polite">
       <div id="empty" class="empty">
+        <div class="wax-seal" aria-hidden="true">✦</div>
         <h1>Ask about your documents</h1>
-        <p>Answers come from a local model first, cite their sources, and any action that reaches outside asks for your permission.</p>
+        <p>Answers come from your chosen model, cite their sources, and any action that reaches outside asks for your permission.</p>
       </div>
     </section>
+
     <form id="ask">
-      <textarea id="q" rows="1" placeholder="Ask anything…" autocomplete="off"></textarea>
-      <button type="submit" class="btn primary" id="send">Send</button>
+      <div class="composer">
+        <textarea id="q" rows="1" placeholder="Ask anything…" autocomplete="off"></textarea>
+        <div class="composer-bar">
+          <select id="model-select" class="model-pill" aria-label="Select model" title="Switch model"></select>
+          <button type="submit" class="btn primary" id="send">Send</button>
+        </div>
+      </div>
     </form>
   </main>
 
-  <script src="/static/app.js"></script>
+  <section id="canvas" class="canvas" hidden aria-label="Content window">
+    <header class="canvas-head">
+      <div class="canvas-titles">
+        <span id="canvas-title" class="canvas-title">Content</span>
+        <span id="canvas-meta" class="canvas-meta"></span>
+      </div>
+      <div class="canvas-actions">
+        <button type="button" id="canvas-copy" class="btn small">Copy</button>
+        <button type="button" id="canvas-close" class="icon-btn" aria-label="Close content window">✕</button>
+      </div>
+    </header>
+    <div id="canvas-body" class="canvas-body"></div>
+  </section>
+
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>
