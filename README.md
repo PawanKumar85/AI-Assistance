@@ -51,13 +51,13 @@ python -m assistant
 
 Open **http://127.0.0.1:8000**.
 
-### 2. Docker Compose
+### 2. Docker Compose (All-in-One with Ollama)
 
 ```bash
-docker compose up -d --build
+docker compose up --build
 ```
 
-*(If connecting to Ollama on your host from inside Docker, set `LLM_BASE_URL=http://host.docker.internal:11434/v1` in `.env`.)*
+This starts **Ollama** in Docker, automatically pulls `LLM_MODEL` (defaults to `qwen3:1.7b`), and launches **AI_Assistent** at **http://127.0.0.1:8000** — no host Ollama installation required. Models are persisted in the `ollama_data` Docker volume.
 
 ---
 

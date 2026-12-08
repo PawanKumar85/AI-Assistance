@@ -1,6 +1,32 @@
 services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  ollama-init:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      LLM_MODEL: ${LLM_MODEL:-qwen3:1.7b}
+    entrypoint: ["/bin/sh", "-c", "ollama pull \"$LLM_MODEL\""]
+    restart: "no"
+
   assistant:
     build: .
+    depends_on:
+      ollama-init:
+        condition: service_completed_successfully
     ports:
       - "${PORT:-8000}:8000"
     env_file:
@@ -9,8 +35,12 @@ services:
       HOST: 0.0.0.0
       PORT: 8000
       ASSISTANT_DATA_DIR: /app/data
+      LLM_PROVIDER: ollama
+      LLM_BASE_URL: http://ollama:11434/v1
+      LLM_MODEL: ${LLM_MODEL:-qwen3:1.7b}
     volumes:
       - ./data:/app/data
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     restart: unless-stopped
+
+volumes:
+  ollama_data:
