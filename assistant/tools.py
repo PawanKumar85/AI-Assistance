@@ -12,6 +12,7 @@ import ipaddress
 import json
 import operator
 import socket
+import sqlite3
 import threading
 import time
 import uuid
@@ -58,11 +59,23 @@ class PendingAction:
 
 
 class Toolbox:
-    def __init__(self, tools: List[Tool], ctx: ToolContext):
+    def __init__(self, tools: List[Tool], ctx: ToolContext, db_path: Optional[Any] = None):
         self.tools = {t.name: t for t in tools}
         self.ctx = ctx
         self.pending: Dict[str, PendingAction] = {}
+        self.db_path = str(db_path) if db_path else None
         self._lock = threading.Lock()
+        if self.db_path:
+            with self._db() as db:
+                db.execute("PRAGMA journal_mode=WAL")
+                db.execute("PRAGMA synchronous=NORMAL")
+                db.execute("CREATE TABLE IF NOT EXISTS pending_actions "
+                           "(id TEXT PRIMARY KEY, tool TEXT NOT NULL, args TEXT NOT NULL, created REAL NOT NULL)")
+
+    def _db(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.db_path, timeout=10)
+        db.execute("PRAGMA busy_timeout=5000")
+        return db
 
     def specs(self) -> List[dict]:
         return [t.spec() for t in self.tools.values()]
@@ -85,21 +98,41 @@ class Toolbox:
         self._expire()
         action = PendingAction(id=f"act_{uuid.uuid4().hex[:8]}", tool=tool.name, args=dict(args))
         with self._lock:
-            self.pending[action.id] = action
+            if self.db_path:
+                with self._db() as db:
+                    db.execute("INSERT INTO pending_actions (id, tool, args, created) VALUES (?, ?, ?, ?)",
+                               (action.id, action.tool, json.dumps(action.args), action.created))
+            else:
+                self.pending[action.id] = action
         lines = tool.preview(args) if tool.preview else [f"{k}: {str(v)[:300]}" for k, v in args.items()]
         return {"id": action.id, "tool": tool.name, "title": tool.description.split(".")[0], "preview": lines}
 
     def _expire(self) -> None:
-        now = time.time()
+        cutoff = time.time() - ACTION_TTL_S
         with self._lock:
-            for k in [k for k, a in self.pending.items() if now - a.created > ACTION_TTL_S]:
-                del self.pending[k]
+            if self.db_path:
+                with self._db() as db:
+                    db.execute("DELETE FROM pending_actions WHERE created < ?", (cutoff,))
+            else:
+                for k in [k for k, a in self.pending.items() if a.created < cutoff]:
+                    del self.pending[k]
+
+    def _pop_pending(self, action_id: str) -> Optional[PendingAction]:
+        with self._lock:
+            if self.db_path:
+                with self._db() as db:
+                    row = db.execute("SELECT tool, args, created FROM pending_actions WHERE id = ?",
+                                     (action_id,)).fetchone()
+                    if row is None:
+                        return None
+                    db.execute("DELETE FROM pending_actions WHERE id = ?", (action_id,))
+                    return PendingAction(id=action_id, tool=row[0], args=json.loads(row[1]), created=row[2])
+            return self.pending.pop(action_id, None)
 
     def allow(self, action_id: str) -> dict:
         """The user allowed it: run it now, once."""
         self._expire()
-        with self._lock:
-            action = self.pending.pop(action_id, None)
+        action = self._pop_pending(action_id)
         if action is None:
             return {"status": "error", "result": "That action is no longer pending (already handled or expired)."}
         try:
@@ -108,8 +141,7 @@ class Toolbox:
             return {"status": "error", "result": f"{action.tool} failed: {type(e).__name__}: {e}"}
 
     def deny(self, action_id: str) -> dict:
-        with self._lock:
-            action = self.pending.pop(action_id, None)
+        action = self._pop_pending(action_id)
         return {"status": "denied" if action else "error",
                 "result": "Blocked: nothing was sent." if action else "That action is no longer pending."}
 

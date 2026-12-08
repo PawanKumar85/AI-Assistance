@@ -31,10 +31,13 @@ class Memory:
         self.path = str(path)
         self.lock = threading.Lock()
         with self._connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
             db.executescript(SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10)
+        db.execute("PRAGMA busy_timeout=5000")
         db.row_factory = sqlite3.Row
         return db
 

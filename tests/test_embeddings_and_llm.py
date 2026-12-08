@@ -71,3 +71,42 @@ def test_no_model_answers():
         return httpx.Response(500, text="boom")
     with pytest.raises(LLMError):
         _router(handler).chat([{"role": "user", "content": "hi"}])
+
+
+def test_circuit_breaker_opens_after_repeated_primary_failures():
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.host)
+        if request.url.host == "local":
+            raise httpx.ConnectError("refused")
+        return _reply("from cloud")
+
+    r = _router(handler, failure_threshold=2, cooldown_s=60.0)
+    r.chat([{"role": "user", "content": "1"}])
+    r.chat([{"role": "user", "content": "2"}])
+    seen.clear()
+    out = r.chat([{"role": "user", "content": "3"}])
+    assert seen == ["cloud"] and out["provider"] == "cloud" and "circuit open" in out["fallback_reason"]
+
+
+def test_settings_support_huggingface_and_ollama(monkeypatch, tmp_path):
+    from assistant.config import load_settings
+    from assistant.llm import from_settings
+
+    monkeypatch.setenv("ASSISTANT_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    monkeypatch.setenv("HF_TOKEN", "hf_test_token")
+    s_hf = load_settings()
+    assert s_hf.llm_provider == "huggingface"
+    assert s_hf.llm_base_url == "https://router.huggingface.co/v1"
+    assert s_hf.llm_api_key == "hf_test_token"
+
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("FALLBACK_PROVIDER", "huggingface")
+    s_ol = load_settings()
+    r = from_settings(s_ol)
+    assert r.primary.name == "ollama" and r.primary.base_url == "http://localhost:11434/v1"
+    assert r.fallback.name == "huggingface" and r.fallback.api_key == "hf_test_token"

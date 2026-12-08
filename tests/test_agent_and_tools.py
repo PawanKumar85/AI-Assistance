@@ -75,3 +75,17 @@ def test_the_web_api(make_assistant, docs):
     assert len(c.get(f"/api/conversations/{r['conversation_id']}").json()["messages"]) == 2
     assert c.get("/").status_code == 200  # the chat page
     assert c.post("/api/documents/upload", files={"file": ("x.exe", b"MZ")}).status_code == 422
+
+
+def test_pending_actions_persist_across_restarts(tmp_path):
+    from assistant.tools import Tool, Toolbox, ToolContext
+
+    ran = []
+    tool = Tool("act", "Do something.", {"type": "object", "properties": {}},
+                lambda a, c: ran.append(a) or "done", needs_approval=True)
+    db_path = tmp_path / "actions.db"
+    box1 = Toolbox([tool], ToolContext(), db_path=db_path)
+    staged = box1.call("act", {"x": 1})["action"]
+    box2 = Toolbox([tool], ToolContext(), db_path=db_path)  # simulated restart
+    assert box2.allow(staged["id"])["status"] == "done" and ran == [{"x": 1}]
+    assert box2.allow(staged["id"])["status"] == "error"

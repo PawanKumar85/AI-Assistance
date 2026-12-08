@@ -182,10 +182,10 @@ function alertInLog(text) { bubble("bot", `<span class="error">${esc(text)}</spa
 async function loadStatus() {
   try {
     const s = await api("GET", "/api/status");
-    const local = s.providers.find(p => p.provider === "local"), cloud = s.providers.find(p => p.provider === "cloud");
+    const primary = s.providers[0], fallback = s.providers[1];
     const el = $("#status");
-    el.textContent = local?.up ? `local ✓ ${local.model}` : cloud?.up ? "cloud only" : "no model";
-    el.className = "status " + (local?.up || cloud?.up ? "ok" : "bad");
+    el.textContent = primary?.up ? `${primary.provider} ✓ ${primary.model}` : fallback?.up ? `${fallback.provider} only` : "no model";
+    el.className = "status " + (primary?.up || fallback?.up ? "ok" : "bad");
     el.title = s.providers.map(p => `${p.provider}: ${p.model} ${p.up ? "up" : "down"}`).join("\n");
   } catch { /* the page still works; status is informational */ }
 }

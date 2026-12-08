@@ -108,14 +108,23 @@ class HybridSearch:
         self.embed = embed
         self.reranker = reranker
         self._bm25: Tuple[Optional[str], Optional[BM25]] = (None, None)
+        self._dense_cache: Tuple[Optional[str], Optional[np.ndarray]] = (None, None)
         self._lock = threading.Lock()
 
-    def _bm25_for(self, texts: List[str]) -> BM25:
-        key = hashlib.sha1("\x00".join(texts).encode()).hexdigest()
+    def _bm25_for(self, key: str, texts: List[str]) -> BM25:
         with self._lock:
             if self._bm25[0] != key:  # rebuilt only when the passages change
                 self._bm25 = (key, BM25(texts))
             return self._bm25[1]
+
+    def _matrix_for(self, key: str, texts: List[str]) -> np.ndarray:
+        with self._lock:
+            if self._dense_cache[0] == key and self._dense_cache[1] is not None:
+                return self._dense_cache[1]
+        mat = np.asarray(self.embed(texts), dtype="float32")
+        with self._lock:
+            self._dense_cache = (key, mat)
+        return mat
 
     def rank(self, question: str, passages: Dict[str, str], limit: int = 6) -> List[dict]:
         """passages: id -> text. Returns up to `limit` [{"id", "score", "sources", "rrf", "rerank"}], best first."""
@@ -123,12 +132,13 @@ class HybridSearch:
         if not ids:
             return []
         texts = [passages[i] for i in ids]
-        bm = self._bm25_for(texts).scores(question)
+        corpus_key = hashlib.sha1("\x00".join(texts).encode()).hexdigest()
+        bm = self._bm25_for(corpus_key, texts).scores(question)
         bm25_order = [ids[j] for j in np.argsort(bm)[::-1] if bm[j] > 0]
         try:
             q = np.asarray(self.embed([question])[0], dtype="float32")
             with np.errstate(all="ignore"):
-                dense = np.asarray(self.embed(texts), dtype="float32") @ (q / (np.linalg.norm(q) or 1.0))
+                dense = self._matrix_for(corpus_key, texts) @ (q / (np.linalg.norm(q) or 1.0))
             dense_order = [ids[j] for j in np.argsort(dense)[::-1] if dense[j] >= DENSE_MIN]
         except Exception as e:
             print(f"[retrieval] dense search skipped ({type(e).__name__}: {e})")

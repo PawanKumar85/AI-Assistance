@@ -38,10 +38,14 @@ class _VectorCache:
         self._inserts = 0
         if self.cache_path:
             with self._db() as db:
+                db.execute("PRAGMA journal_mode=WAL")
+                db.execute("PRAGMA synchronous=NORMAL")
                 db.execute("CREATE TABLE IF NOT EXISTS vectors (fp TEXT PRIMARY KEY, vec BLOB NOT NULL, used REAL)")
 
     def _db(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.cache_path, timeout=10)
+        db = sqlite3.connect(self.cache_path, timeout=10)
+        db.execute("PRAGMA busy_timeout=5000")
+        return db
 
     def _remember(self, fp: str, vec: np.ndarray) -> None:
         self._memory[fp] = vec

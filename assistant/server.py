@@ -53,7 +53,7 @@ def build(settings: Optional[Settings] = None, router=None, embedder=None, reran
         reranker = Reranker()
     docs = DocumentStore(settings.db_path, embedder, reranker)
     memory = Memory(settings.db_path)
-    toolbox = Toolbox(builtin_tools(), ToolContext(docs=docs))
+    toolbox = Toolbox(builtin_tools(), ToolContext(docs=docs), db_path=settings.db_path)
     return Assistant(router or llm_mod.from_settings(settings), toolbox, docs, memory, settings.max_steps,
                      settings.context_budget_tokens)
 

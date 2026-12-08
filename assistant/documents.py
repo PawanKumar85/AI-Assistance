@@ -117,11 +117,15 @@ class DocumentStore:
         self.lock = threading.Lock()
         self.search_engine = HybridSearch(embed, reranker)
         self.embed = embed
+        self._passages_cache: Optional[Dict[str, dict]] = None
         with self._connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
             db.executescript(SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10)
+        db.execute("PRAGMA busy_timeout=5000")
         db.row_factory = sqlite3.Row
         return db
 
@@ -137,6 +141,7 @@ class DocumentStore:
                        (doc_id, title, source, time.time(), len(text)))
             db.executemany("INSERT INTO passages (id, doc_id, idx, text) VALUES (?,?,?,?)",
                            [(f"{doc_id}:{i}", doc_id, i, p) for i, p in enumerate(passages)])
+            self._passages_cache = None
         return {"id": doc_id, "title": title, "passages": len(passages), "chars": len(text)}
 
     def add_file(self, filename: str, data: bytes) -> dict:
@@ -166,13 +171,20 @@ class DocumentStore:
     def delete(self, doc_id: str) -> bool:
         with self.lock, self._connect() as db:
             db.execute("DELETE FROM passages WHERE doc_id = ?", (doc_id,))
-            return db.execute("DELETE FROM documents WHERE id = ?", (doc_id,)).rowcount > 0
+            deleted = db.execute("DELETE FROM documents WHERE id = ?", (doc_id,)).rowcount > 0
+            if deleted:
+                self._passages_cache = None
+            return deleted
 
     def passages(self) -> Dict[str, dict]:
-        with self._connect() as db:
-            rows = db.execute("SELECT p.id, p.text, p.idx, d.title, d.id AS doc_id FROM passages p "
-                              "JOIN documents d ON d.id = p.doc_id").fetchall()
-        return {r["id"]: dict(r) for r in rows}
+        with self.lock:
+            if self._passages_cache is not None:
+                return self._passages_cache
+            with self._connect() as db:
+                rows = db.execute("SELECT p.id, p.text, p.idx, d.title, d.id AS doc_id FROM passages p "
+                                  "JOIN documents d ON d.id = p.doc_id").fetchall()
+            self._passages_cache = {r["id"]: dict(r) for r in rows}
+            return self._passages_cache
 
     def search(self, question: str, limit: int = 6) -> List[dict]:
         """The passages that best answer `question`: [{"id", "doc_id", "title", "text", "score", "sources"}]."""
