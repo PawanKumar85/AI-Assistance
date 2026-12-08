@@ -1,109 +1,124 @@
 # AI_Assistent
 
-A self-hosted AI assistant that answers questions from your own documents. It runs a local model first, falls back
-to a hosted one only when it has to, cites its sources, and never takes an outside action without your permission.
+Self-hosted AI assistant with hybrid RAG, permission-gated tool calling, flexible **Ollama** / **Hugging Face** model routing, and a **Wax + Liquid Glass** web UI.
 
-Extracted and generalised from the chat assistant of [Stream Graph](https://github.com/PawanKumar85/server-agent),
-an OTT stream-monitoring system.
+## Features
 
-## What it does
+- **Hybrid Retrieval + Context Compression**: Combines Okapi BM25 and dense embeddings (`sentence-transformers/all-MiniLM-L6-v2` via `fastembed`), fuses rankings with Reciprocal Rank Fusion (RRF), reranks with a cross-encoder (`Xenova/ms-marco-MiniLM-L-6-v2`), and deduplicates/compresses passages to a token budget.
+- **Flexible Model Routing**: Works with **Ollama** (local) and **Hugging Face Inference Router** (`https://router.huggingface.co/v1`), or any OpenAI-compatible `/v1` endpoint. Supports primary + fallback routing, `HARD_TO_FALLBACK` routing, a circuit breaker, and per-message model switching from the UI composer.
+- **Permission-Gated Tools**: Read-only tools (`search_documents`, `list_documents`, `calculate`, `current_time`) run automatically; external side-effect tools (`fetch_web_page`, `send_webhook`) require explicit **Allow / Deny** approval and persist pending actions in SQLite.
+- **Knowledge Base & Web Crawling**: Upload `.txt`, `.md`, `.pdf`, `.html`, `.csv`, `.json`, `.log` files, paste text, or crawl same-site pages with Scrapy (with `robots.txt` compliance and SSRF protection).
+- **Memory & Correction Lessons**: Persists conversations in SQLite (WAL mode) and turns `👎` feedback with corrections into retrieval-matched lessons for future answers.
+- **Wax + Liquid Glass UI**: Mobile-responsive layout with a slide-over workspace drawer, a Claude-style model selector inside the composer, and a right-side Content Window to inspect full answers and highlighted source passages.
 
-- **Hybrid retrieval.** BM25 (exact terms) and dense MiniLM embeddings (meaning) rank your passages, Reciprocal Rank
-  Fusion merges the two rankings, and a cross-encoder reranker keeps the passages that really answer the question.
-- **Token-efficient context.** Overlapping lines are removed by SHA-1 fingerprint, and each passage keeps only its
-  relevant lines within a token budget. The model gets the right context, not more of it.
-- **Local first, cloud fallback.** It asks the self-hosted model (Ollama) first. It switches to a hosted model when
-  the local one is down, times out or returns an error. Hard questions can go to the hosted model first. Each answer
-  shows which model wrote it and why it fell back.
-- **Tool calling behind Allow/Deny.** Read-only tools (search the documents, calculate, current time) run at once.
-  A tool that acts outside the assistant, such as sending a webhook, is only staged. You see exactly what would be
-  sent where and click Allow or Deny. A staged action runs once and expires after 10 minutes. Webhooks only go to
-  public http(s) addresses.
-- **Learns from feedback.** 👍/👎 on every answer. A 👎 with the right answer becomes a lesson, and the lessons for
-  similar questions join the prompt, so the same mistake isn't repeated.
-- **Web pages with Scrapy.** "Add from the web" crawls a site into the knowledge base:
-  - the same site only, with `robots.txt` obeyed and a polite delay;
-  - limited by a page count and a link depth;
-  - only the readable text kept (no menus, headers, footers or scripts);
-  - re-fetching a URL replaces its old copy.
+---
 
-  The model can also ask to fetch a page (`fetch_web_page`), behind Allow/Deny. Only public addresses can be
-  fetched, never localhost or private networks.
-- **SHA-1 embedding cache.** The same text is never embedded twice: within a batch, across requests (an in-memory
-  LRU) and across restarts (SQLite).
-- **Saved chats, an eval harness and a clean web UI.** Add documents (.txt .md .pdf .html), see the sources and tool
-  steps behind each answer.
+## Quick Start
 
-## Architecture
-
-```
-question
-   │
-   ├─▶ hybrid retrieval ── BM25 ─┐
-   │                     dense ──┴─▶ RRF ─▶ reranker ─▶ top passages
-   │                                                       │
-   │                         token-efficient compression ◀─┘
-   ▼
- prompt (+ lessons from past corrections)
-   │
-   ▼
- LLM router ── local (Ollama) ──▶ answer / tool calls
-          └── cloud fallback (when local fails or the question is hard)
-   │
-   ▼
- tool calls ── read-only ─▶ run ─▶ result back to the model (up to MAX_STEPS rounds)
-            └─ outside action ─▶ staged ─▶ user: Allow ▶ run once  /  Deny ▶ blocked
-```
-
-| Module | What it holds |
-|---|---|
-| `assistant/retrieval.py` | BM25, RRF, cross-encoder reranker, hybrid search |
-| `assistant/context.py` | SHA-1 overlap removal and compression to a token budget |
-| `assistant/embeddings.py` | MiniLM embeddings (fastembed / ONNX) with the SHA-1 cache |
-| `assistant/documents.py` | Ingest, text extraction, overlapping chunks, search |
-| `assistant/crawl.py` | Scrapy crawler (run as a child process) and readable-text extraction |
-| `assistant/llm.py` | OpenAI-compatible providers and the local-first router |
-| `assistant/tools.py` | The tool registry and the Allow/Deny permission check |
-| `assistant/memory.py` | Chats, feedback and lessons (SQLite) |
-| `assistant/agent.py` | The loop: retrieve, compress, ask, run tools, answer |
-| `assistant/server.py` | FastAPI API and the web page |
-
-## Run it
+### 1. Local Python
 
 ```bash
-# 1. a local model
-ollama pull qwen3:8b            # any tool-calling model works, e.g. qwen2.5:3b-instruct on a small machine
-
-# 2. the assistant
-python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
-cp .env.example .env            # set FALLBACK_* for a hosted fallback (optional)
-.venv/bin/python -m assistant   # http://127.0.0.1:8000
+pip install -e ".[dev]"
 ```
 
-Add documents from the sidebar (or try `samples/`) and ask away. The first run downloads the embedding and reranker
-models (about 170 MB).
+Create a `.env` file (or edit the existing one):
 
-It binds to 127.0.0.1 by default and has no login, so keep it local or put it behind your own authentication.
+```env
+# Local Ollama
+LLM_PROVIDER=ollama
+LLM_MODEL=qwen3:1.7b
+LLM_BASE_URL=http://localhost:11434/v1
 
-## Test and evaluate
+# Or Hugging Face Router
+# LLM_PROVIDER=huggingface
+# HF_TOKEN=hf_your_token_here
+# LLM_MODEL=meta-llama/Llama-3.1-8B-Instruct
+```
+
+If using Ollama:
 
 ```bash
-.venv/bin/python -m pytest                          # 21 offline tests, about 3 s (a real Scrapy crawl of a local site included)
-.venv/bin/python -m evals.run_eval --retrieval-only # does the right document come first? (no model needed)
-.venv/bin/python -m evals.run_eval                  # end to end with your model, graded
+ollama serve
+ollama pull qwen3:1.7b
 ```
 
-On an Apple M4 with `qwen2.5:3b-instruct` through Ollama: retrieval 7/7 and end to end 9/9. That includes refusing
-to invent an answer the documents don't have, and using the calculator for arithmetic. Most answers take 1–6 s.
+Start the server:
 
-## Configuration
+```bash
+python -m assistant
+# or: ai-assistent
+```
 
-All settings come from `.env`; see `.env.example`.
+Open **http://127.0.0.1:8000**.
 
-- `LLM_*`: the local model.
-- `FALLBACK_*`: the hosted model; leave empty for local only.
-- `HARD_TO_FALLBACK`: send hard questions to the hosted model first.
-- `MAX_STEPS`: tool-calling rounds.
-- `CONTEXT_BUDGET_TOKENS`: the context budget.
-- `RERANKER`: switch the reranker on or off.
-- `ASSISTANT_DATA_DIR`: where the data is kept.
+### 2. Docker Compose
+
+```bash
+docker compose up -d --build
+```
+
+*(If connecting to Ollama on your host from inside Docker, set `LLM_BASE_URL=http://host.docker.internal:11434/v1` in `.env`.)*
+
+---
+
+## Configuration (`.env`)
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `LLM_PROVIDER` | `huggingface` | Primary provider preset: `huggingface` (`hf`) or `ollama` |
+| `LLM_BASE_URL` | Preset URL | OpenAI-compatible `/v1` base URL |
+| `LLM_MODEL` | Preset model | Model ID (`meta-llama/Llama-3.1-8B-Instruct` or `qwen3:8b`) |
+| `LLM_API_KEY` / `HF_TOKEN` | — | Bearer token for hosted providers |
+| `FALLBACK_PROVIDER` | — | Optional fallback preset (`ollama` or `huggingface`) |
+| `FALLBACK_BASE_URL` | — | Fallback OpenAI-compatible `/v1` base URL |
+| `FALLBACK_MODEL` | — | Fallback model ID |
+| `FALLBACK_API_KEY` | — | Fallback Bearer token |
+| `HARD_TO_FALLBACK` | `true` | Route long/analytical queries to fallback first |
+| `LLM_TIMEOUT_S` | `60` | Per-request LLM timeout in seconds |
+| `MAX_STEPS` | `5` | Max tool-calling rounds per turn |
+| `CONTEXT_BUDGET_TOKENS` | `1600` | Token budget for compressed RAG context |
+| `EMBED_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | FastEmbed embedding model |
+| `RERANKER` | `true` | Enable cross-encoder reranking |
+| `ASSISTANT_DATA_DIR` | `./data` | Directory for SQLite databases (`assistant.db`, `embeddings.db`) |
+| `HOST` / `PORT` | `127.0.0.1` / `8000` | Web server bind address and port |
+
+---
+
+## Tests & Evals
+
+```bash
+# Run offline unit and API tests
+pytest -q
+
+# Check retrieval quality against sample docs (no LLM required)
+python -m evals.run_eval --retrieval-only
+
+# Run full end-to-end evals against your configured LLM
+python -m evals.run_eval
+```
+
+---
+
+## Project Structure
+
+```text
+assistant/
+  agent.py        # RAG + tool-calling orchestration loop
+  config.py       # .env settings & provider presets
+  context.py      # Overlap removal & token-budget compression
+  crawl.py        # Subprocess Scrapy crawler with SSRF middleware
+  documents.py    # Extensible parsers, chunking & SQLite DocumentStore
+  embeddings.py   # FastEmbed inference + two-tier LRU/SQLite cache
+  llm.py          # OpenAI-compatible router, fallback & circuit breaker
+  memory.py       # SQLite conversations & correction-based lessons
+  protocols.py    # Structural typing Protocols for core dependencies
+  retrieval.py    # BM25, dense search, RRF & cross-encoder reranking
+  server.py       # FastAPI routes & static web serving
+  tools.py        # Tool registry, Allow/Deny persistence & SSRF/AST guards
+web/
+  index.html      # App shell, composer model pill & right-side content window
+  styles.css      # Wax + Liquid Glass theme & responsive drawer/canvas
+  app.js          # Chat, model switching, document inspection & feedback UI
+evals/            # End-to-end and retrieval-only evaluation harness
+tests/            # Offline pytest suite
+```
