@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from .retrieval import HybridSearch, Reranker
@@ -20,7 +21,7 @@ CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, title TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS passages (id TEXT PRIMARY KEY, doc_id TEXT NOT NULL, idx INTEGER NOT NULL, text TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS passages_doc ON passages (doc_id, idx);
 """
-SUPPORTED = (".txt", ".md", ".markdown", ".html", ".htm", ".pdf", ".csv", ".json", ".log")
+# Parser registry populated below after html_to_text is defined.
 
 
 def html_to_text(raw: str) -> str:
@@ -29,22 +30,53 @@ def html_to_text(raw: str) -> str:
     return html.unescape(re.sub(r"<[^>]+>", " ", raw))
 
 
+def _parse_text(data: bytes) -> str:
+    return data.decode("utf-8", errors="replace")
+
+
+def _parse_html(data: bytes) -> str:
+    return html_to_text(data.decode("utf-8", errors="replace"))
+
+
+def _parse_pdf(data: bytes) -> str:
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        raise ValueError("reading PDFs needs the 'pypdf' package")
+    try:
+        return "\n\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages)
+    except Exception as e:
+        raise ValueError(f"could not read the PDF: {e}")
+
+
+PARSERS: Dict[str, Callable[[bytes], str]] = {
+    ".txt": _parse_text,
+    ".md": _parse_text,
+    ".markdown": _parse_text,
+    ".csv": _parse_text,
+    ".json": _parse_text,
+    ".log": _parse_text,
+    ".html": _parse_html,
+    ".htm": _parse_html,
+    ".pdf": _parse_pdf,
+}
+SUPPORTED = tuple(PARSERS)
+
+
+def register_parser(ext: str, parser: Callable[[bytes], str]) -> None:
+    """Register a text extractor for a file extension (e.g. '.rst')."""
+    global SUPPORTED
+    PARSERS[ext.lower() if ext.startswith(".") else f".{ext.lower()}"] = parser
+    SUPPORTED = tuple(PARSERS)
+
+
 def extract_text(filename: str, data: bytes) -> str:
     """Plain text from an uploaded file. Raises ValueError for an unsupported type or an unreadable PDF."""
-    name = filename.lower()
-    if not name.endswith(SUPPORTED):
-        raise ValueError(f"unsupported file type: {filename} (use {', '.join(SUPPORTED)})")
-    if name.endswith(".pdf"):
-        try:
-            from pypdf import PdfReader
-        except ImportError:
-            raise ValueError("reading PDFs needs the 'pypdf' package")
-        try:
-            return "\n\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages)
-        except Exception as e:
-            raise ValueError(f"could not read the PDF: {e}")
-    text = data.decode("utf-8", errors="replace")
-    return html_to_text(text) if name.endswith((".html", ".htm")) else text
+    ext = Path(filename).suffix.lower()
+    parser = PARSERS.get(ext)
+    if parser is None:
+        raise ValueError(f"unsupported file type: {filename} (use {', '.join(PARSERS)})")
+    return parser(data)
 
 
 def chunk(text: str, size: int = CHUNK_CHARS) -> List[str]:
@@ -116,13 +148,13 @@ class DocumentStore:
         for page in pages:
             with self.lock, self._connect() as db:
                 old = [r["id"] for r in db.execute("SELECT id FROM documents WHERE source = ?", (page["url"],))]
-            for doc_id in old:
-                self.delete(doc_id)
             try:
-                added.append({**self.add_text(page.get("title") or page["url"], page["text"], page["url"]),
-                              "url": page["url"], "replaced": bool(old)})
+                doc = self.add_text(page.get("title") or page["url"], page["text"], page["url"])
             except ValueError:
                 continue
+            for doc_id in old:
+                self.delete(doc_id)
+            added.append({**doc, "url": page["url"], "replaced": bool(old)})
         return added
 
     def list(self) -> List[dict]:

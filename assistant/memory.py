@@ -64,7 +64,7 @@ class Memory:
                  "meta": json.loads(r["meta"] or "{}")} for r in rows]
 
     def history(self, conv_id: Optional[str], turns: int = 6) -> List[dict]:
-        return [{"role": m["role"], "content": m["content"]} for m in self.messages(conv_id, turns)] if conv_id else []
+        return [{"role": m["role"], "content": m["content"]} for m in self.messages(conv_id, turns * 2)] if conv_id else []
 
     def conversations(self, limit: int = 50) -> List[dict]:
         with self._connect() as db:

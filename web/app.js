@@ -113,14 +113,16 @@ async function loadConversations() {
 $("#convs").addEventListener("click", async e => {
   const del = e.target.closest("[data-del-conv]");
   if (del) {
-    await api("DELETE", `/api/conversations/${del.dataset.delConv}`).catch(() => {});
-    if (del.dataset.delConv === state.conv) newChat();
-    return loadConversations();
+    try {
+      await api("DELETE", `/api/conversations/${encodeURIComponent(del.dataset.delConv)}`);
+      if (del.dataset.delConv === state.conv) newChat();
+      return loadConversations();
+    } catch (err) { alertInLog(err.message); return; }
   }
   const li = e.target.closest("[data-conv]");
   if (!li) return;
   state.conv = li.dataset.conv;
-  const {messages} = await api("GET", `/api/conversations/${state.conv}`);
+  const {messages} = await api("GET", `/api/conversations/${encodeURIComponent(state.conv)}`);
   $("#log").innerHTML = "";
   for (const m of messages) {
     if (m.role === "user") bubble("user", esc(m.content));
@@ -143,7 +145,10 @@ async function loadDocs() {
 }
 $("#docs").addEventListener("click", async e => {
   const del = e.target.closest("[data-del-doc]");
-  if (del) { await api("DELETE", `/api/documents/${del.dataset.delDoc}`).catch(() => {}); loadDocs(); }
+  if (del) {
+    try { await api("DELETE", `/api/documents/${encodeURIComponent(del.dataset.delDoc)}`); loadDocs(); }
+    catch (err) { alertInLog(err.message); }
+  }
 });
 $("#file").addEventListener("change", async () => {
   const f = $("#file").files[0];

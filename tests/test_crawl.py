@@ -55,6 +55,8 @@ def test_crawled_pages_replace_their_earlier_copy(docs):
     docs.add_web_pages([page])
     docs.add_web_pages([{**page, "text": "Version two of the page. " * 20}])
     assert len(docs.list()) == 1 and "Version two" in docs.search("version of the page")[0]["text"]
+    docs.add_web_pages([{**page, "text": ""}])  # empty replacement must not delete the existing copy
+    assert len(docs.list()) == 1 and "Version two" in docs.search("version of the page")[0]["text"]
 
 
 def test_private_addresses_are_refused(make_assistant):

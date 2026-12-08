@@ -1,5 +1,6 @@
 """The web API and the chat page. Run: `python -m assistant`."""
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -59,7 +60,13 @@ def build(settings: Optional[Settings] = None, router=None, embedder=None, reran
 
 def create_app(assistant: Optional[Assistant] = None) -> FastAPI:
     bot = assistant or build()
-    app = FastAPI(title="AI_Assistent", version="0.1.0")
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        bot.llm.close()
+
+    app = FastAPI(title="AI_Assistent", version="0.1.0", lifespan=lifespan)
 
     @app.get("/healthz")
     def healthz():

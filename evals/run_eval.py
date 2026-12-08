@@ -29,32 +29,33 @@ def main() -> int:
     args = parser.parse_args()
     spec = json.loads((ROOT / "evals" / "cases.json").read_text())
     settings = load_settings()
-    settings.data_dir = Path(tempfile.mkdtemp(prefix="assistant-eval-"))  # a clean knowledge base every run
-    bot = build(settings)
-    for rel in spec["documents"]:
-        path = ROOT / rel
-        bot.docs.add_file(path.name, path.read_bytes())
+    with tempfile.TemporaryDirectory(prefix="assistant-eval-") as tmp:
+        settings.data_dir = Path(tmp)  # a clean knowledge base every run
+        bot = build(settings)
+        for rel in spec["documents"]:
+            path = ROOT / rel
+            bot.docs.add_file(path.name, path.read_bytes())
 
-    passed, rows = 0, []
-    for case in spec["cases"]:
-        started = time.monotonic()
-        if args.retrieval_only:
-            if not case.get("source"):
-                continue
-            hits = bot.docs.search(case["question"], limit=3)
-            ok = bool(hits) and case["source"] in hits[0]["title"].lower()
-            detail = hits[0]["title"] if hits else "nothing retrieved"
-        else:
-            out = bot.ask(case["question"])
-            text = out["answer"].lower()
-            cited = " ".join(s["title"].lower() for s in out["sources"])
-            ok = (all(re.search(p, text, re.I) for p in case.get("expect", []))
-                  and not any(re.search(p, text, re.I) for p in case.get("forbid", []))
-                  and (not case.get("source") or case["source"] in cited))
-            detail = f"{out['provider']}: {out['answer'][:120]!r}"
-        passed += ok
-        rows.append(ok)
-        print(f"{'PASS' if ok else 'FAIL'}  {case['id']:<14} {time.monotonic() - started:5.1f}s  {detail}")
+        passed, rows = 0, []
+        for case in spec["cases"]:
+            started = time.monotonic()
+            if args.retrieval_only:
+                if not case.get("source"):
+                    continue
+                hits = bot.docs.search(case["question"], limit=3)
+                ok = bool(hits) and case["source"] in hits[0]["title"].lower()
+                detail = hits[0]["title"] if hits else "nothing retrieved"
+            else:
+                out = bot.ask(case["question"])
+                text = out["answer"].lower()
+                cited = " ".join(s["title"].lower() for s in out["sources"])
+                ok = (all(re.search(p, text, re.I) for p in case.get("expect", []))
+                      and not any(re.search(p, text, re.I) for p in case.get("forbid", []))
+                      and (not case.get("source") or case["source"] in cited))
+                detail = f"{out['provider']}: {out['answer'][:120]!r}"
+            passed += ok
+            rows.append(ok)
+            print(f"{'PASS' if ok else 'FAIL'}  {case['id']:<14} {time.monotonic() - started:5.1f}s  {detail}")
     print(f"\n{passed} of {len(rows)} passed ({round(100 * passed / max(1, len(rows)))}%)")
     return 0 if passed == len(rows) else 1
 

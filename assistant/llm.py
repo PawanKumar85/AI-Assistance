@@ -54,7 +54,12 @@ class LLMRouter:
         self.primary, self.fallback = primary, fallback
         self.hard_to_fallback = hard_to_fallback
         self.timeout_s = timeout_s
+        self._owns_client = client is None
         self.client = client or httpx.Client()
+
+    def close(self) -> None:
+        if self._owns_client:
+            self.client.close()
 
     def order(self, hard: bool) -> List[Provider]:
         if not self.fallback:

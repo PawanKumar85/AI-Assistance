@@ -12,6 +12,7 @@ from typing import List, Optional
 
 from . import llm as llm_mod
 from .context import compress
+from .protocols import DocumentRepository, LLMBackend, MemoryStore
 from .tools import Toolbox, parse_arguments
 
 SYSTEM = """Your name is AI_Assistent. You are a precise, friendly self-hosted assistant that answers from the user's
@@ -24,7 +25,8 @@ documents.
 
 
 class Assistant:
-    def __init__(self, router: llm_mod.LLMRouter, toolbox: Toolbox, docs, memory, max_steps: int = 5,
+    def __init__(self, router: LLMBackend, toolbox: Toolbox, docs: Optional[DocumentRepository],
+                 memory: MemoryStore, max_steps: int = 5,
                  context_budget_tokens: int = 1600, retrieve_k: int = 6):
         self.llm, self.tools, self.docs, self.memory = router, toolbox, docs, memory
         self.max_steps = max_steps

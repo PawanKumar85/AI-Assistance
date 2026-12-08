@@ -49,9 +49,21 @@ def run_spider(url: str, max_pages: int, depth: int) -> None:
     """Runs in the child process: crawls and prints {"url", "title", "text"} per page as JSON lines on stdout."""
     import scrapy
     from scrapy.crawler import CrawlerProcess
+    from scrapy.exceptions import IgnoreRequest
     from scrapy.linkextractors import LinkExtractor
 
+    from .tools import unsafe_url
+
     host = urlparse(url).hostname or ""
+    start_is_public = unsafe_url(url) is None
+
+    class SafeUrlMiddleware:
+        def process_request(self, request, spider):
+            if not start_is_public:
+                return
+            problem = unsafe_url(request.url)
+            if problem:
+                raise IgnoreRequest(f"unsafe URL: {problem}")
 
     def emit(record: dict) -> None:
         print(json.dumps(record), flush=True)
@@ -68,9 +80,11 @@ def run_spider(url: str, max_pages: int, depth: int) -> None:
                                  meta={"handle_httpstatus_all": True, "start": True})
 
         def failed(self, failure):
-            from scrapy.exceptions import IgnoreRequest
-            reason = ("blocked by the site's robots.txt" if failure.check(IgnoreRequest)
-                      else f"{failure.type.__name__}: {failure.getErrorMessage()[:200]}")
+            if failure.check(IgnoreRequest):
+                msg = str(failure.value) if failure.value else ""
+                reason = msg if msg.startswith("unsafe URL:") else "blocked by the site's robots.txt"
+            else:
+                reason = f"{failure.type.__name__}: {failure.getErrorMessage()[:200]}"
             emit({"error": reason, "url": failure.request.url})
 
         def parse(self, response):
@@ -90,7 +104,8 @@ def run_spider(url: str, max_pages: int, depth: int) -> None:
             elif start:
                 emit({"error": "no readable text on the page (it may be built by JavaScript)", "url": response.url})
             for link in self.links.extract_links(response):
-                if urlparse(link.url).hostname == host:  # this site only
+                parsed = urlparse(link.url)
+                if parsed.scheme in ("http", "https") and parsed.hostname == host:  # this site only
                     yield response.follow(link.url, callback=self.parse)
 
     process = CrawlerProcess(settings={
@@ -105,6 +120,7 @@ def run_spider(url: str, max_pages: int, depth: int) -> None:
         "LOG_LEVEL": "ERROR",
         "TELNETCONSOLE_ENABLED": False,
         "REQUEST_FINGERPRINTER_IMPLEMENTATION": "2.7",
+        "DOWNLOADER_MIDDLEWARES": {SafeUrlMiddleware: 100},
     })
     process.crawl(PageSpider)
     process.start()

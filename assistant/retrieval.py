@@ -108,12 +108,14 @@ class HybridSearch:
         self.embed = embed
         self.reranker = reranker
         self._bm25: Tuple[Optional[str], Optional[BM25]] = (None, None)
+        self._lock = threading.Lock()
 
     def _bm25_for(self, texts: List[str]) -> BM25:
         key = hashlib.sha1("\x00".join(texts).encode()).hexdigest()
-        if self._bm25[0] != key:  # rebuilt only when the passages change
-            self._bm25 = (key, BM25(texts))
-        return self._bm25[1]
+        with self._lock:
+            if self._bm25[0] != key:  # rebuilt only when the passages change
+                self._bm25 = (key, BM25(texts))
+            return self._bm25[1]
 
     def rank(self, question: str, passages: Dict[str, str], limit: int = 6) -> List[dict]:
         """passages: id -> text. Returns up to `limit` [{"id", "score", "sources", "rrf", "rerank"}], best first."""

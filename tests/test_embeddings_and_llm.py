@@ -23,6 +23,15 @@ def test_each_text_is_embedded_once(tmp_path):
     assert len(calls) == 2  # another model never reuses these vectors
 
 
+def test_embedder_is_thread_safe(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    e = Embedder("m", tmp_path / "e.db", encode_fn=bag_of_words)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda i: e([f"item {i % 5}", f"extra {i}"]), range(40)))
+    assert all(r.shape == (2, 64) for r in results)
+
+
 def _router(handler, **kw):
     client = httpx.Client(transport=httpx.MockTransport(handler))
     return LLMRouter(Provider("local", "http://local/v1", "qwen3:8b"),

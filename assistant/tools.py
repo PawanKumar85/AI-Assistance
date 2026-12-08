@@ -22,6 +22,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .protocols import DocumentRepository, WebFetcher
+
 ACTION_TTL_S = 600
 RESULT_CHARS = 4000  # what a tool result may add to the conversation
 
@@ -42,8 +44,9 @@ class Tool:
 
 @dataclass
 class ToolContext:
-    docs: Any = None  # documents.DocumentStore
+    docs: Optional[DocumentRepository] = None
     http: Optional[httpx.Client] = None
+    fetch_web: Optional[WebFetcher] = None
 
 
 @dataclass
@@ -185,8 +188,11 @@ def _send_webhook(args: dict, ctx: ToolContext) -> str:
     problem = unsafe_url(url)
     if problem:
         return f"Not sent: {problem}."
-    client = ctx.http or httpx.Client()
-    resp = client.post(url, json={"text": str(args.get("message") or "")}, timeout=10, follow_redirects=False)
+    if ctx.http is not None:
+        resp = ctx.http.post(url, json={"text": str(args.get("message") or "")}, timeout=10, follow_redirects=False)
+    else:
+        with httpx.Client() as client:
+            resp = client.post(url, json={"text": str(args.get("message") or "")}, timeout=10, follow_redirects=False)
     return f"Sent to {url}: HTTP {resp.status_code}."
 
 
@@ -196,7 +202,8 @@ def _fetch_web_page(args: dict, ctx: ToolContext) -> str:
     problem = unsafe_url(url)
     if problem:
         return f"Not fetched: {problem}."
-    pages, errors = crawl_report(url, max_pages=1, depth=0)
+    fetcher = ctx.fetch_web or crawl_report
+    pages, errors = fetcher(url, 1, 0)
     if not pages:
         return why_not(errors)
     added = ctx.docs.add_web_pages(pages) if ctx.docs else []

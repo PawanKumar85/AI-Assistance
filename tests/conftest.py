@@ -39,6 +39,9 @@ class ScriptedRouter:
     def status(self):
         return [{"provider": "local", "model": "fake", "up": True}]
 
+    def close(self):
+        pass
+
 
 def answer(text):
     return {"role": "assistant", "content": text}
