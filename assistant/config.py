@@ -11,6 +11,7 @@ PROVIDER_DEFAULTS: Dict[str, Tuple[str, str]] = {
     "huggingface": ("https://router.huggingface.co/v1", "meta-llama/Llama-3.1-8B-Instruct"),
     "hf": ("https://router.huggingface.co/v1", "meta-llama/Llama-3.1-8B-Instruct"),
     "ollama": ("http://localhost:11434/v1", "qwen3:8b"),
+    "groq": ("https://api.groq.com/openai/v1", "openai/gpt-oss-20b"),
 }
 
 
@@ -62,17 +63,22 @@ def load_settings() -> Settings:
     data_dir = Path(env("ASSISTANT_DATA_DIR") or Path.cwd() / "data")
     data_dir.mkdir(parents=True, exist_ok=True)
     hf_token = env("HF_TOKEN") or env("HUGGINGFACE_API_KEY") or env("HUGGINGFACEHUB_API_TOKEN") or None
+    groq_key = env("GROQ_API_KEY") or None
 
     llm_provider = _norm_provider(env("LLM_PROVIDER"), "huggingface")
     p_url, p_model = PROVIDER_DEFAULTS.get(llm_provider, PROVIDER_DEFAULTS["huggingface"])
-    llm_api_key = env("LLM_API_KEY") or (hf_token if llm_provider == "huggingface" else None)
+    llm_api_key = env("LLM_API_KEY") or (
+        hf_token if llm_provider == "huggingface" else (groq_key if llm_provider == "groq" else None)
+    )
 
     fb_raw = env("FALLBACK_PROVIDER")
     fallback_provider = _norm_provider(fb_raw, "") if fb_raw else None
     fb_url_default, fb_model_default = PROVIDER_DEFAULTS.get(fallback_provider or "", (None, None))
     fallback_base_url = env("FALLBACK_BASE_URL") or fb_url_default
     fallback_model = env("FALLBACK_MODEL") or (fb_model_default if fallback_base_url else None)
-    fallback_api_key = env("FALLBACK_API_KEY") or (hf_token if fallback_provider == "huggingface" else None)
+    fallback_api_key = env("FALLBACK_API_KEY") or (
+        hf_token if fallback_provider == "huggingface" else (groq_key if fallback_provider == "groq" else None)
+    )
 
     return Settings(
         data_dir=data_dir,

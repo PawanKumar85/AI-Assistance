@@ -65,10 +65,10 @@ This starts **Ollama** in Docker, automatically pulls `LLM_MODEL` (defaults to `
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `LLM_PROVIDER` | `huggingface` | Primary provider preset: `huggingface` (`hf`) or `ollama` |
+| `LLM_PROVIDER` | `huggingface` | Primary provider preset: `huggingface` (`hf`), `ollama`, or `groq` |
 | `LLM_BASE_URL` | Preset URL | OpenAI-compatible `/v1` base URL |
-| `LLM_MODEL` | Preset model | Model ID (`meta-llama/Llama-3.1-8B-Instruct` or `qwen3:8b`) |
-| `LLM_API_KEY` / `HF_TOKEN` | — | Bearer token for hosted providers |
+| `LLM_MODEL` | Preset model | Model ID (`meta-llama/Llama-3.1-8B-Instruct`, `qwen3:8b`, or `openai/gpt-oss-20b`) |
+| `LLM_API_KEY` / `HF_TOKEN` / `GROQ_API_KEY` | — | Bearer token for hosted providers |
 | `FALLBACK_PROVIDER` | — | Optional fallback preset (`ollama` or `huggingface`) |
 | `FALLBACK_BASE_URL` | — | Fallback OpenAI-compatible `/v1` base URL |
 | `FALLBACK_MODEL` | — | Fallback model ID |

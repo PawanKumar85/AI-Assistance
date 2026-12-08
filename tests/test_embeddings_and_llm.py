@@ -110,3 +110,11 @@ def test_settings_support_huggingface_and_ollama(monkeypatch, tmp_path):
     r = from_settings(s_ol)
     assert r.primary.name == "ollama" and r.primary.base_url == "http://localhost:11434/v1"
     assert r.fallback.name == "huggingface" and r.fallback.api_key == "hf_test_token"
+
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_key")
+    s_groq = load_settings()
+    assert s_groq.llm_provider == "groq"
+    assert s_groq.llm_base_url == "https://api.groq.com/openai/v1"
+    assert s_groq.llm_model == "openai/gpt-oss-20b"
+    assert s_groq.llm_api_key == "gsk_test_key"
